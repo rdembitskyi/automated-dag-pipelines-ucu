@@ -16,5 +16,4 @@ def get_weather_by_coordinates_on_date(latitude, longitude, dt):
     raw_response = requests.get(
         f"https://api.openweathermap.org/data/3.0/onecall/timemachine?lat={latitude}&lon={longitude}&dt={dt}&appid={api_key}&units=metric"
     )
-    print(3333, raw_response.json())
     return raw_response.json()

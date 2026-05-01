@@ -4,7 +4,7 @@ import psycopg
 
 
 def get_db_connection():
-    """Create a new database connection"""
+    """Create a new database connection."""
     return psycopg.connect(
         host=os.getenv("DB_HOST", "localhost"),
         dbname=os.getenv("DB_NAME", "mydb"),

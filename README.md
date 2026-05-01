@@ -1,6 +1,6 @@
 # Weather DAG Pipeline
 
-An Apache Airflow DAG that fetches weather data from the OpenWeather API for multiple Ukrainian cities and stores it in a PostgreSQL database.
+An Apache Airflow 3 DAG that fetches daily weather data from the OpenWeather API for multiple Ukrainian cities and stores it in PostgreSQL. Each city is processed independently inside its own TaskGroup, branches on a wind-speed threshold, and has retries + failure-reporting wired in.
 
 ## Project Structure
 
@@ -25,13 +25,30 @@ weather_app/
 
 ## DAG Pipeline
 
-For each city (Lviv, Kyiv, Kharkiv, Odesa, Zhmerynka):
+After the shared `create_weather_table` task runs once, each city (Lviv, Kyiv, Kharkiv, Odesa, Zhmerynka) is processed in parallel inside its own TaskGroup:
 
 ```
-create_weather_table >> fetch_weather >> transform_weather >> insert_weather
+                  ┌── city_<name> ─────────────────────────────────────────────┐
+                  │                                                            │
+                  │  fetch ─┬─→ transform → check_wind ─┬─→ insert (normal)    │
+create_table ───► │         │                            └─→ alert + insert   │
+                  │         └─→ report_fetch_failure   (one_failed)           │
+                  └────────────────────────────────────────────────────────────┘
 ```
 
-All cities run in parallel after the table is created.
+### Per-task behavior
+
+- **`create_weather_table`** — DDL, runs once per DAG run, idempotent (`CREATE TABLE IF NOT EXISTS`).
+- **`fetch_city_weather_task`** — geocodes the city via OWM Geo API, then calls One Call `timemachine` for the run's `logical_date`. Configured with `retries=2`, exponential backoff, and hash-based delay spread (Airflow's built-in jitter equivalent) so 5 cities don't retry simultaneously.
+- **`transform_weather_task`** — maps the raw OWM response into the `Weather` dataclass and returns it as a dict.
+- **`check_wind_alert`** — `@task.branch` that routes based on `wind_speed > WIND_ALERT_THRESHOLD_MS` (10 m/s):
+  - normal path → `insert_weather_data_task`
+  - alert path → `alert_and_load_weather_data` (logs the alert and inserts in one task)
+- **`report_fetch_failure`** — `trigger_rule="one_failed"`; runs only when fetch fails after retries are exhausted, prints a per-city failure message. Skipped on success.
+
+### Data flow
+
+All inter-task data passes through Airflow **XComs** via the TaskFlow API — return values are auto-pushed to the metadata DB, and downstream tasks pull them through argument resolution at execution time. No module-level globals, no temp files, no shared in-memory state.
 
 ## Setup
 
@@ -95,4 +112,14 @@ Open http://localhost:8080 and trigger `weather_dag`.
 
 ## Historical Data
 
-The DAG supports historical data fetching via the OpenWeather History API when `catchup=True`. For past dates, it uses the timemachine endpoint. 
+The fetch task uses the OWM One Call `timemachine` endpoint, keyed on the run's `logical_date`. The DAG ships with `catchup=False` and `schedule=None` (manual trigger only); flipping `catchup=True` and giving it a `schedule` would backfill historical days using the same endpoint without code changes.
+
+## HW2 Rubric Mapping
+
+| Requirement | Where in code |
+|---|---|
+| TaskGroup per city (extract → transform → load) | `with TaskGroup(group_id=f"city_{...}")` in `weather_dag.py` |
+| XComs for fetch / transform / load (no shared state) | TaskFlow return values flowing through fetch → transform → branch → load |
+| Branch on metric (wind speed threshold) | `check_wind_alert` (`@task.branch`) routes on `wind_speed > 10 m/s` to either `insert_weather_data_task` or `alert_and_load_weather_data` |
+| Retry logic + error handling | `retries=2` + `retry_exponential_backoff=True` on `fetch_city_weather_task`; visible failure handler `report_fetch_failure` with `trigger_rule="one_failed"` |
+| Celery executor + Flower screenshot | not implemented in this submission |

@@ -1,0 +1,21 @@
+cities:
+  - city: Lviv
+    country_code: UA
+  - city: Kyiv
+    country_code: UA
+  - city: Kharkiv
+    country_code: UA
+  - city: Odesa
+    country_code: UA
+  - city: Zhmerynka
+    country_code: UA
+
+defaults:
+  wind_alert_threshold_ms: 10.0
+  fetch_retries: 2
+  storage_root: ~/airflow/data
+  dq_rules:
+    temperature: [-30, 50]
+    humidity: [0, 100]
+    cloudiness: [0, 100]
+    wind_speed: [0, 150]
